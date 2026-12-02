@@ -1,0 +1,7 @@
+{
+  "name": "foxmoves-gated-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Licence-gated delivery for the FoxMoves Funding Pathway",
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FoxMoves · Funding Pathway</title>
+<style>
+  :root{--charcoal:#243039;--copper:#B86F33;--copper-d:#9c5a27;--off:#F5F3EE;--taupe:#9A8472;--line:#3a4752}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:Arial,Helvetica,sans-serif;background:var(--charcoal);color:var(--off)}
+  /* ---- gate ---- */
+  #gate{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{width:min(440px,100%);text-align:center}
+  .mark{width:118px;height:auto;margin:0 auto 18px;display:block}
+  .wm{font-size:1.9rem;font-weight:800;letter-spacing:-.01em;color:var(--off);margin:0}
+  .tag{font-size:.72rem;font-weight:700;letter-spacing:.32em;color:var(--taupe);margin:6px 0 0;text-transform:uppercase}
+  .lead{color:#c7cdd2;font-size:1rem;line-height:1.5;margin:26px 0 22px}
+  .lead b{color:var(--off)}
+  form{display:flex;flex-direction:column;gap:12px}
+  input{font-family:inherit;font-size:1rem;padding:14px 16px;border-radius:12px;border:1.5px solid var(--line);
+    background:#1c262e;color:var(--off);text-align:center;letter-spacing:.06em;outline:none}
+  input:focus{border-color:var(--copper)}
+  button{font-family:inherit;font-size:1rem;font-weight:800;padding:14px 16px;border:0;border-radius:12px;
+    background:var(--copper);color:#fff;cursor:pointer;transition:background .15s}
+  button:hover{background:var(--copper-d)}
+  button:disabled{opacity:.6;cursor:default}
+  .msg{min-height:1.2em;font-size:.9rem;margin-top:14px}
+  .msg.err{color:#ff9d8a}
+  .msg.ok{color:#9ad6a5}
+  .foot{margin-top:28px;font-size:.8rem;color:var(--taupe)}
+  .foot a{color:var(--copper);font-weight:700;text-decoration:none}
+  .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;vertical-align:-2px;margin-right:7px;animation:sp .7s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  /* ---- deck frame ---- */
+  #deckframe{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:#eef2f6}
+</style>
+</head>
+<body>
+  <main id="gate">
+    <div class="card">
+      <svg class="mark" viewBox="0 30 138 80" role="img" aria-label="FoxMoves">
+        <rect x="6" y="50" width="40" height="9" rx="4.5" fill="#B86F33"/>
+        <rect x="0" y="66" width="52" height="9" rx="4.5" fill="#B86F33"/>
+        <rect x="12" y="82" width="34" height="9" rx="4.5" fill="#B86F33"/>
+        <polygon points="74,30 138,70 74,110 96,70" fill="#B86F33"/>
+        <polygon points="74,30 96,46 70,52" fill="#B86F33"/>
+        <polygon points="74,110 96,94 70,88" fill="#B86F33"/>
+        <circle cx="104" cy="70" r="5" fill="#FFFFFF"/>
+      </svg>
+      <p class="wm">FoxMoves</p>
+      <p class="tag">Making Smarter Moves</p>
+      <p class="lead">Enter the <b>licence key</b> from your purchase receipt to open your Business Funding Pathway.</p>
+      <form id="form" autocomplete="off">
+        <input id="key" type="text" inputmode="text" spellcheck="false"
+               placeholder="XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX" aria-label="Licence key" required>
+        <button id="go" type="submit">Unlock</button>
+      </form>
+      <p class="msg" id="msg" role="status" aria-live="polite"></p>
+      <p class="foot">No key yet? Get the pathway on <a href="https://foxmoves.com" target="_blank" rel="noopener">foxmoves.com</a>.</p>
+    </div>
+  </main>
+  <iframe id="deckframe" title="FoxMoves Funding Pathway" allow="clipboard-write"></iframe>
+
+<script>
+(function(){
+  var form=document.getElementById('form'), key=document.getElementById('key'),
+      go=document.getElementById('go'), msg=document.getElementById('msg'),
+      gate=document.getElementById('gate'), frame=document.getElementById('deckframe');
+  var TOKEN_STORE='fm_token', EXP_STORE='fm_exp';
+
+  function setMsg(t,cls){ msg.textContent=t||''; msg.className='msg'+(cls?' '+cls:''); }
+
+  function openDeck(token){
+    gate.style.display='none';
+    frame.style.display='block';
+    frame.src='api/deck?t='+encodeURIComponent(token);
+  }
+
+  function busy(on){
+    go.disabled=on;
+    go.innerHTML = on ? '<span class="spin"></span>Checking…' : 'Unlock';
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var k=(key.value||'').trim();
+    if(!k){ setMsg('Please enter your licence key.','err'); return; }
+    busy(true); setMsg('');
+    fetch('api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key:k})})
+      .then(function(r){ return r.json().catch(function(){return {ok:false,reason:'Server error. Please try again.'};}); })
+      .then(function(d){
+        busy(false);
+        if(d && d.ok && d.token){
+          try{ sessionStorage.setItem(TOKEN_STORE,d.token); sessionStorage.setItem(EXP_STORE,String(d.exp||0)); }catch(e){}
+          setMsg('Unlocked — opening your pathway…','ok');
+          openDeck(d.token);
+        } else {
+          setMsg((d && d.reason) || 'That key could not be verified. Check it and try again.','err');
+        }
+      })
+      .catch(function(){ busy(false); setMsg('Could not reach the server. Please try again.','err'); });
+  });
+
+  // Resume within the same browser session if we still hold a valid token.
+  try{
+    var t=sessionStorage.getItem(TOKEN_STORE), exp=parseInt(sessionStorage.getItem(EXP_STORE)||'0',10);
+    if(t && exp && (Date.now()/1000) < exp){ openDeck(t); }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>

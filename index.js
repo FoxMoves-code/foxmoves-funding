@@ -1,68 +1,63 @@
-// POST /api/verify  { license_key }
-// Verifies a Gumroad licence key (secret stays server-side) and, on success,
-// returns a short-lived HMAC token the /api/deck endpoint will accept.
+// GET /api/deck?t=<token>
+// Serves the funding-pathway HTML only when presented with a valid token
+// minted by /api/verify. The deck file lives beside the function (api/content),
+// which is NOT part of the public static site, so it has no guessable public URL.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
-const TOKEN_TTL_SECONDS = parseInt(process.env.TOKEN_TTL_SECONDS || '43200', 10); // default 12h
-const MAX_USES = parseInt(process.env.MAX_USES || '0', 10);                        // 0 = no activation cap
+let DECK = null;
+function deckHtml() {
+  if (DECK === null) {
+    DECK = fs.readFileSync(path.join(__dirname, '..', 'content', 'deck.html'), 'utf8');
+  }
+  return DECK;
+}
 
 function b64url(buf) {
   return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+function timingSafeEq(a, b) {
+  const A = Buffer.from(String(a)), B = Buffer.from(String(b));
+  return A.length === B.length && crypto.timingSafeEqual(A, B);
+}
 
-function signToken(secret) {
-  const exp = Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS;
-  const payload = b64url(JSON.stringify({ exp }));
-  const sig = b64url(crypto.createHmac('sha256', secret).update(payload).digest());
-  return { token: payload + '.' + sig, exp };
+function validToken(token, secret) {
+  if (!token || token.indexOf('.') < 0) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expect = b64url(crypto.createHmac('sha256', secret).update(payload).digest());
+  if (!timingSafeEq(sig, expect)) return false;
+  try {
+    const json = Buffer.from(payload.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    const { exp } = JSON.parse(json);
+    return typeof exp === 'number' && (Date.now() / 1000) < exp;
+  } catch (e) { return false; }
 }
 
 module.exports = async function (context, req) {
-  const respond = (status, body) => {
-    context.res = { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body };
-  };
-
   const secret = process.env.TOKEN_SECRET;
-  const productId = process.env.GUMROAD_PRODUCT_ID;
-  const permalink = process.env.GUMROAD_PRODUCT_PERMALINK;
-  if (!secret || (!productId && !permalink)) {
-    return respond(500, { ok: false, reason: 'Server not configured.' });
+  if (!secret) { context.res = { status: 500, body: 'Server not configured.' }; return; }
+
+  const token = (req.query && req.query.t) || (req.headers && req.headers['x-fm-token']) || '';
+  if (!validToken(token, secret)) {
+    context.res = {
+      status: 401,
+      headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
+      body: 'Unauthorised. Please open the page and unlock with your licence key.'
+    };
+    return;
   }
 
-  const key = ((req.body && (req.body.license_key || req.body.licenseKey)) || '').toString().trim();
-  if (!key) { return respond(400, { ok: false, reason: 'No licence key provided.' }); }
-
-  let data;
-  try {
-    const params = new URLSearchParams();
-    if (productId) params.set('product_id', productId);
-    else params.set('product_permalink', permalink);
-    params.set('license_key', key);
-    params.set('increment_uses_count', MAX_USES > 0 ? 'true' : 'false');
-
-    const r = await fetch('https://api.gumroad.com/v2/licenses/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString()
-    });
-    data = await r.json();
-  } catch (e) {
-    context.log('Gumroad verify failed:', e && e.message);
-    return respond(502, { ok: false, reason: 'Could not reach the licence service. Please try again.' });
-  }
-
-  if (!data || data.success !== true) {
-    return respond(200, { ok: false, reason: 'That licence key was not recognised.' });
-  }
-
-  const p = data.purchase || {};
-  if (p.refunded)                   return respond(200, { ok: false, reason: 'This purchase was refunded, so access is closed.' });
-  if (p.chargebacked)               return respond(200, { ok: false, reason: 'This purchase is disputed, so access is closed.' });
-  if (p.subscription_cancelled_at)  return respond(200, { ok: false, reason: 'This subscription has ended.' });
-  if (MAX_USES > 0 && typeof data.uses === 'number' && data.uses > MAX_USES) {
-    return respond(200, { ok: false, reason: 'This licence key has been activated too many times. Please contact support.' });
-  }
-
-  const { token, exp } = signToken(secret);
-  return respond(200, { ok: true, token, exp });
+  context.res = {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow'
+    },
+    body: deckHtml()
+  };
 };
